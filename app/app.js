@@ -7,8 +7,10 @@ const loader = document.querySelector('[data-testid="loader"]');
 const empty = document.querySelector('[data-testid="empty"]');
 const errorBox = document.querySelector('.error');
 
-// One <li> per incident id, kept across refreshes so the Ack state survives (R1, R2).
+// One <li> per incident id, kept across refreshes so their state survives (R1).
 const rows = new Map();
+const incidentsById = new Map();
+const ackedAt = new Map();
 
 // R5: viewer's local zone and locale order (en-GB/de-DE → day before month, en-US → month first).
 const timeFormat = new Intl.DateTimeFormat(undefined, {
@@ -32,42 +34,98 @@ function buildRow(i) {
   li.dataset.testid = 'incident-row';
   li.dataset.id = i.id;
   li.className = `row ${i.severity}`;
+  li.tabIndex = 0;
+  li.setAttribute('role', 'button');
+  li.setAttribute('aria-label', `Open ${i.id}`);
 
   const time = text('time', '', timeFormat.format(new Date(i.openedAt)));
   time.dateTime = i.openedAt; // full UTC value stays in the attribute
   time.title = i.openedAt;
-
-  const btn = text('button', 'ack', 'Ack');
-  btn.type = 'button';
-  btn.dataset.testid = 'ack';
-  btn.addEventListener('click', () => onAck(i.id, li, btn));
 
   li.append(
     text('span', 'id', i.id),
     text('span', 'sev', i.severity),
     text('span', 'what', `${i.service} · ${i.region} · ${i.summary}`),
     time,
-    btn,
+    text('span', 'state', ''),
   );
+  // Product's decision: a row opens its incident panel; Ack lives in the panel, not in the row.
+  li.addEventListener('click', () => openPanel(i.id));
+  li.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openPanel(i.id);
+    }
+  });
   return li;
 }
 
-async function onAck(id, li, btn) {
-  btn.disabled = true;
-  btn.textContent = 'Acking…';
-  try {
-    const reply = await ack(id);
+// The incident panel names one incident by id and holds its Ack.
+const panel = document.querySelector('[data-testid="incident-panel"]');
+const panelTitle = panel.querySelector('.panel-id');
+const panelBody = panel.querySelector('.panel-body');
+const panelAck = panel.querySelector('[data-testid="panel-ack"]');
+const panelState = panel.querySelector('.panel-state');
+let panelId = null;
+
+function openPanel(id) {
+  const i = incidentsById.get(id);
+  if (!i) return;
+  panelId = id;
+  for (const li of rows.values()) li.classList.toggle('is-open', li.dataset.id === id);
+  panelTitle.textContent = `${i.id} · ${i.severity}`;
+  panelBody.replaceChildren(
+    text('p', 'what', `${i.service} · ${i.region}`),
+    text('p', 'summary', i.summary),
+    text('p', 'opened', `opened ${timeFormat.format(new Date(i.openedAt))}`),
+  );
+  syncPanelAck();
+  panel.hidden = false;
+}
+
+function closePanel() {
+  panelId = null;
+  panel.hidden = true;
+  for (const li of rows.values()) li.classList.remove('is-open');
+}
+
+function syncPanelAck() {
+  const at = ackedAt.get(panelId);
+  panelAck.hidden = Boolean(at);
+  panelAck.disabled = false;
+  panelAck.textContent = `Ack ${panelId}`;
+  panelState.textContent = at ? `✓ acked ${timeFormat.format(new Date(at))}` : '';
+}
+
+function markAcked(id, at) {
+  ackedAt.set(id, at);
+  const li = rows.get(id);
+  if (li && !li.querySelector('[data-testid="acked"]')) {
     const mark = text('span', 'acked', '✓ acked');
     mark.dataset.testid = 'acked';
-    mark.title = reply.ackedAt;
-    btn.replaceWith(mark);
+    li.querySelector('.state').replaceWith(mark);
     li.classList.add('is-acked');
-  } catch (err) {
-    btn.disabled = false;
-    btn.textContent = 'Ack';
-    showError(`Ack failed for ${id}: ${err.message}`);
   }
 }
+
+panelAck.addEventListener('click', async () => {
+  const id = panelId; // the incident the panel names, not whatever row is under the pointer now
+  if (!id) return;
+  panelAck.disabled = true;
+  panelAck.textContent = 'Acking…';
+  try {
+    const reply = await ack(id);
+    markAcked(id, reply.ackedAt);
+    showError('');
+  } catch (err) {
+    showError(`Ack failed for ${id}: ${err.message}`);
+  }
+  if (panelId === id) syncPanelAck();
+});
+panel.querySelector('.panel-close').addEventListener('click', closePanel);
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !panel.hidden) closePanel();
+});
 
 function showError(msg) {
   errorBox.textContent = msg;
@@ -78,6 +136,7 @@ function render(incidents) {
   // incidents arrive newest first; new ones go on top, existing rows stay as they are.
   let anchor = list.firstChild;
   for (const i of incidents) {
+    incidentsById.set(i.id, i);
     let li = rows.get(i.id);
     if (!li) {
       li = buildRow(i);
@@ -91,6 +150,7 @@ function render(incidents) {
     if (!current.has(id)) {
       li.remove();
       rows.delete(id);
+      if (panelId === id) closePanel();
     }
   }
   empty.hidden = incidents.length > 0;

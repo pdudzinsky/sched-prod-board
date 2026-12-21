@@ -19,6 +19,15 @@
       <p class="error" role="alert" hidden></p>
       <ul data-testid="incident-list" class="list"></ul>
     </main>
+    <aside data-testid="incident-panel" class="panel" aria-label="Incident" hidden>
+      <div class="panel-head">
+        <h2 class="panel-id"></h2>
+        <button type="button" class="panel-close" aria-label="Close panel">×</button>
+      </div>
+      <div class="panel-body"></div>
+      <p class="panel-state"></p>
+      <button type="button" data-testid="panel-ack" class="panel-ack">Ack</button>
+    </aside>
     <footer>sched-prod incident board · build <code data-testid="build-sha">__BUILD_SHA__</code></footer>
   </body>
 </html>
